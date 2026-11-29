@@ -1,6 +1,21 @@
 # ESP32 Wi-Fi credentials
 lab_dip_esp32/secrets.h
 
+# Real dataset shared privately by a paper author (edge_ai.md section 6): no public commit without permission
+allbardata.csv
+# Wet-to-dry C model derived from it (same permission needed)
+results/wet_dry_model.h
+edge_bench_esp32/wet_dry_model.h
+
+# Texture model (regenerate with camera/texture_train.py) and per-demo enrolment
+camera/texture_model.onnx
+camera/texture_enrol.npz
+# YOLO texture photos, split copies and training runs (texture_yolo.py)
+texture_raw/
+texture_yolo/
+runs/
+yolov8n-cls.pt
+
 # Python bytecode and design-tool state
 __pycache__/
 .impeccable/
@@ -8,3 +23,6 @@ __pycache__/
 # Auto-captured camera photos (start_demo.bat makes two every ~14 s); white references stay tracked
 images/*
 !images/WHITE_*.jpg
+# Downloaded public datasets (untrusted, credit their licences) and the Pi handover package
+datasets_ext/
+dist/

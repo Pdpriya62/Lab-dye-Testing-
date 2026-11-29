@@ -64,7 +64,7 @@ def reading(i):
         "ambient_temp": round(27 + random.uniform(-0.5, 0.5), 1), "humidity": round(55 + random.uniform(-3, 3), 1),
         "light_lux": round(1180 + random.uniform(-60, 60)),
         "bath_alert": abs(bath - setpoint) > 2.0, "setpoint_c": setpoint,
-        "target_L": tL, "target_a": ta, "target_b": tb, "target_set": not a.no_target,
+        "target_L": tL, "target_a": ta, "target_b": tb, "target_set": not a.no_target, "cal": "2pt",
         "fabric": fabric, "dye": dye, "dye_conc": 2.0,
     }
     if step % 17 != 16:  # now and then the DS18B20 "disconnects" and the firmware omits bath_temp

@@ -2,6 +2,19 @@
 
 Update after every completed prompt or task. Newest first.
 
+## 2026-11-29
+- Firmware sends a new field `cal` (`2pt` = two-point black/white TCS calibration, `clear` = old clear-channel method). `tools/fake_rig.py` now sends `"cal": "2pt"`. The app ignores it for now (`ignoreUnknownKeys`), so nothing breaks.
+- Next for the app: `cal` in `ReadingParser` (whitelist `2pt` / `clear`, unit test), Room schema version 2 migration, CSV export column, show it on Live. Readings with different `cal` values must not be compared.
+
+## 2026-11-28 (plan change, no code yet)
+- pH sensor dropped: the `ph` work planned on 2026-11-22 (`ReadingParser`, Live gauge, Trend chart, CSV column, Room schema version 2, `tools/fake_rig.py`) is cancelled. No app change needed.
+
+## 2026-11-22 (upscale plan, no code yet)
+- Decided the upscale: QR code per sample (decoded by the Pi, sends `ID <code>` to the rig), Raspberry Pi + Pi camera replacing the ESP32-CAM, PH-4502C pH module + BNC probe on the existing ESP32 (`Po` through a 10k/15k divider to GPIO 34). The ESP32 stays the sensor node; Pi and ESP32 talk only through MQTT.
+- Added planning docs in the repo root: `../edge_ai.md` (edge AI roadmap, hardware, pH notes, public datasets), `../data_collection_plan.md` (real lab-dip data from Bengaluru units; the rig is never left at a site), `../dye_buying_guide.md` (cold-brand reactive dyes, offline/online shops, recipe, dataset plan).
+- App impact when pH lands: `ph` (0-14) in `ReadingParser`, Live gauge, Trend chart, CSV column, Room schema version 2 migration, `tools/fake_rig.py`. Keep limits identical to the firmware `runCommand()`.
+- Open: Pi model and camera version (decides the `picamera2` setup).
+
 ## 2026-11-12 (audit: intro ANR)
 - Root cause of the intro ANR: `Backdrop` rebuilt the full-screen weave `Path` (~1500 points, a `sin()` each) on every frame, on every screen. Experiment with the weave off: slow UI-thread frames 44 to 0. Fix in `ui/theme/Theme.kt`: paths built once per size with `drawWithCache`, animated by `translate()` only (same wave, same direction).
 - Measured on the intro (emulator, host GPU, 12 s): slow UI-thread frames 44/20/21 before, 0/12/6/7/4 after; median frame 38 ms before, 28–34 ms after. 46 unit tests pass, lint 0 errors.

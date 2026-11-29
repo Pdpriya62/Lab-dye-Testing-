@@ -4,6 +4,7 @@ Android app that subscribes to the ESP32 lab-dip rig over MQTT and shows colour,
 
 ## Read first
 `prd.md` (requirements), `architecture.md` (stack, packages), `frontend.md` (UI tokens), `security.md` (validation rules), `database.md` (schema), `progress.md` (current state), `explanation.md` (how it all works, end to end). If code and docs disagree, ask before changing either.
+Planned upscale (2026-11-22, not built yet): `../edge_ai.md` (QR codes, Pi camera station, edge AI models; pH sensor dropped 2026-11-28), `../data_collection_plan.md`, `../dye_buying_guide.md`.
 
 ## Stack
 - Kotlin 2.x, Jetpack Compose + Material 3, Navigation Compose

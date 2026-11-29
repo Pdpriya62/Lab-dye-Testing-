@@ -20,6 +20,9 @@
  *   BATH 60            set recipe bath temperature (C); alert if outside +/- BATH_TOL
  *   FABRIC cotton / DYE reactive_red / CONC 2.0   optional metadata added to every JSON
  *   PAUSE / RESUME     stop / restart publishing while the fabric is swapped (PAUSE, swap, ID S002, RESUME)
+ *   CAL                show the colour calibration in use
+ *   CAL BLACK / CAL WHITE / CAL CLEAR   two-point calibration: TCS box on matte black, then on white paper.
+ *                      SERIAL ONLY (refused over MQTT: the broker is public). Saved in flash; clears the target.
  */
 #include <Wire.h>
 #include <WiFi.h>
@@ -32,6 +35,7 @@
 #include <DallasTemperature.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#include <Preferences.h>
 #include <math.h>
 #include <time.h>
 #include "secrets.h"   // WIFI_SSID, WIFI_PASS; copy secrets.example.h if missing
@@ -48,6 +52,12 @@ const float BATH_TOL = 2.0;                          // +/- C alert window
 // Per-channel calibration gains (fill in after Priya's calibration against reference swatches)
 // 2026-11-12: white paper read R130 G82 B48 at GAIN_1X; gains make it neutral grey (130,130,130), red kept at 1.0 to limit clipping
 float CAL_R = 1.0, CAL_G = 1.585, CAL_B = 2.708;
+// Two-point calibration (CAL BLACK + CAL WHITE). Raw counts map linearly from the black reading (BLACK_REFL) to
+// the white reading (WHITE_REFL), so white paper reads L ~100 instead of ~55. Until both exist the clear-channel
+// method above is used. JSON "cal" says which one made the reading: never mix "clear" and "2pt" readings.
+const float BLACK_REFL = 0.0, WHITE_REFL = 1.0;
+const uint16_t RAW_SAT = 62000;   // raw count near the 16-bit limit = saturated, no reading
+const uint16_t CAL_MIN_SPAN = 200; // white must read at least this many counts above black on every channel
 // -----------------------------------
 
 #define ONE_WIRE_PIN 4
@@ -75,6 +85,12 @@ bool tcsFound = false;
 bool colourOk = false;     // true only when the last TCS34725 read returned light; no colour = nothing published
 unsigned long lastSample = 0;
 bool paused = false;       // PAUSE: keep reading and showing, but publish nothing, so a fabric swap is not logged under the old sample ID
+Preferences prefs;         // flash storage for the two-point calibration
+float blackRaw[3], whiteRaw[3];
+bool haveBlack = false, haveWhite = false;
+bool cal2pt() { return haveBlack && haveWhite; }
+float rawMed[3];           // median raw R, G, B of the last read
+bool rawSat = false;       // last read saturated
 
 struct Reading { float r, g, b, L, a, bb, dE, ambT, hum, press, lux, bath; bool alert; };
 Reading cur;
@@ -82,8 +98,10 @@ Reading cur;
 // ---------- Colour maths: sRGB -> XYZ(D65) -> CIE Lab, then CIE76 Delta-E ----------
 float lin(float c) { c /= 255.0; return (c <= 0.04045) ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
 float fLab(float t) { return (t > 0.008856) ? cbrt(t) : (7.787 * t + 16.0 / 116.0); }
-void rgb2lab(float R, float G, float B, float &L, float &a, float &b) {
-  float r = lin(R), g = lin(G), bl = lin(B);
+float srgb8(float v) { v = constrain(v, 0, 1); return 255.0 * (v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055); }
+void linToLab(float r, float g, float bl, float &L, float &a, float &b);
+void rgb2lab(float R, float G, float B, float &L, float &a, float &b) { linToLab(lin(R), lin(G), lin(B), L, a, b); }
+void linToLab(float r, float g, float bl, float &L, float &a, float &b) {   // linear RGB 0..1 (D65)
   float X = (0.4124564 * r + 0.3575761 * g + 0.1804375 * bl) / 0.95047;
   float Y = (0.2126729 * r + 0.7151522 * g + 0.0721750 * bl) / 1.00000;
   float Z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * bl) / 1.08883;
@@ -100,12 +118,15 @@ float median3(float x, float y, float z) { return max(min(x, y), min(max(x, y), 
 void readAll() {
   if (!tcsFound) tcsFound = tcs.begin();   // sensor plugged in after boot
   // Median of 3 reads per channel: one bumped or flickering read no longer moves deltaE (~0.5 s total)
-  float ch[3][3];
+  float ch[3][3], raw[3][3];
   int n = 0;
+  rawSat = false;
   for (int i = 0; tcsFound && i < 3; i++) {
     uint16_t r = 0, g = 0, b = 0, c = 0;
     tcs.getRawData(&r, &g, &b, &c);
     if (c == 0) continue;   // dark or failed read
+    if (r >= RAW_SAT || g >= RAW_SAT || b >= RAW_SAT || c >= RAW_SAT) rawSat = true;
+    raw[n][0] = r; raw[n][1] = g; raw[n][2] = b;
     // normalise by clear channel -> 0..255
     ch[n][0] = constrain((float)r / c * 255.0 * CAL_R, 0, 255);
     ch[n][1] = constrain((float)g / c * 255.0 * CAL_G, 0, 255);
@@ -115,11 +136,21 @@ void readAll() {
   // A missing or unplugged sensor reads all zeros; publishing that would show a fake black sample
   colourOk = tcsFound && n == 3;
   if (!colourOk) { tcsFound = false; return; }
-  float R = median3(ch[0][0], ch[1][0], ch[2][0]);
-  float G = median3(ch[0][1], ch[1][1], ch[2][1]);
-  float B = median3(ch[0][2], ch[1][2], ch[2][2]);
-  cur.r = R; cur.g = G; cur.b = B;
-  rgb2lab(R, G, B, cur.L, cur.a, cur.bb);
+  for (int k = 0; k < 3; k++) rawMed[k] = median3(raw[0][k], raw[1][k], raw[2][k]);
+  if (cal2pt()) {
+    if (rawSat) { colourOk = false; return; }   // a clipped channel gives a wrong colour: publish nothing
+    float lin3[3];
+    for (int k = 0; k < 3; k++)
+      lin3[k] = constrain(BLACK_REFL + (rawMed[k] - blackRaw[k]) / (whiteRaw[k] - blackRaw[k]) * (WHITE_REFL - BLACK_REFL), 0, 1);
+    cur.r = srgb8(lin3[0]); cur.g = srgb8(lin3[1]); cur.b = srgb8(lin3[2]);
+    linToLab(lin3[0], lin3[1], lin3[2], cur.L, cur.a, cur.bb);
+  } else {
+    float R = median3(ch[0][0], ch[1][0], ch[2][0]);
+    float G = median3(ch[0][1], ch[1][1], ch[2][1]);
+    float B = median3(ch[0][2], ch[1][2], ch[2][2]);
+    cur.r = R; cur.g = G; cur.b = B;
+    rgb2lab(R, G, B, cur.L, cur.a, cur.bb);
+  }
   cur.dE = deltaE76(cur.L, cur.a, cur.bb, targetL, targetA, targetB);
   float t_amb = dht.readTemperature(), h_amb = dht.readHumidity();
   cur.ambT = t_amb;   // NAN when the DHT11 read fails; publishReading() then leaves the field out
@@ -206,6 +237,7 @@ void publishReading() {
   d["setpoint_c"] = bathSet;
   d["target_L"] = round(targetL * 100) / 100.0; d["target_a"] = round(targetA * 100) / 100.0; d["target_b"] = round(targetB * 100) / 100.0;
   d["target_set"] = haveTarget;
+  d["cal"] = cal2pt() ? "2pt" : "clear";   // which colour method made L, a, b: never mix the two
   if (fabric.length()) d["fabric"] = fabric;
   if (dye.length()) d["dye"] = dye;
   if (conc > 0) d["dye_conc"] = conc;
@@ -229,7 +261,53 @@ bool okNum(const String &v, float lo, float hi, float &out) {
   return v.length() && *end == '\0' && !isnan(out) && out >= lo && out <= hi;
 }
 
-String runCommand(String line) {
+void loadCal() {
+  haveBlack = prefs.getBool("hb", false) && prefs.getBytes("black", blackRaw, sizeof(blackRaw)) == sizeof(blackRaw);
+  haveWhite = prefs.getBool("hw", false) && prefs.getBytes("white", whiteRaw, sizeof(whiteRaw)) == sizeof(whiteRaw);
+  for (int k = 0; cal2pt() && k < 3; k++)
+    if (whiteRaw[k] < blackRaw[k] + CAL_MIN_SPAN) { haveBlack = haveWhite = false; Serial.println("Stored calibration invalid, ignored"); }
+}
+
+String calStatus() {
+  char buf[96];
+  if (cal2pt()) snprintf(buf, sizeof(buf), "OK cal=2pt black=%.0f %.0f %.0f white=%.0f %.0f %.0f",
+                         blackRaw[0], blackRaw[1], blackRaw[2], whiteRaw[0], whiteRaw[1], whiteRaw[2]);
+  else snprintf(buf, sizeof(buf), "OK cal=clear (black %s, white %s)", haveBlack ? "set" : "missing", haveWhite ? "set" : "missing");
+  return buf;
+}
+
+// CAL BLACK / CAL WHITE / CAL CLEAR change how every later reading is computed, so they are serial-only.
+String runCal(const String &arg, bool fromSerial) {
+  String a = arg; a.toUpperCase();
+  if (a == "") return calStatus();
+  if (a != "BLACK" && a != "WHITE" && a != "CLEAR") return "ERR usage: CAL, CAL BLACK, CAL WHITE, CAL CLEAR";
+  if (!fromSerial) return "ERR CAL " + a + " only over serial";
+  if (a == "CLEAR") {
+    prefs.clear(); haveBlack = haveWhite = false; haveTarget = false;
+    return "OK cal=clear (stored calibration erased, target cleared)";
+  }
+  readAll();
+  if (!tcsFound && !colourOk) return "ERR no colour reading (sensor missing, or too dark: LED on?)";
+  if (rawSat) return "ERR saturated: a raw channel is at the 16-bit limit";
+  bool black = (a == "BLACK");
+  for (int k = 0; k < 3; k++) {
+    float other = black ? (haveWhite ? whiteRaw[k] : NAN) : (haveBlack ? blackRaw[k] : NAN);
+    if (!isnan(other) && (black ? other - rawMed[k] : rawMed[k] - other) < CAL_MIN_SPAN)
+      return "ERR white must read at least 200 counts above black on R, G and B: wrong card?";
+  }
+  float *dst = black ? blackRaw : whiteRaw;
+  for (int k = 0; k < 3; k++) dst[k] = rawMed[k];
+  prefs.putBytes(black ? "black" : "white", dst, sizeof(blackRaw));
+  prefs.putBool(black ? "hb" : "hw", true);
+  (black ? haveBlack : haveWhite) = true;
+  haveTarget = false;   // the target was measured on the old scale
+  char buf[80];
+  snprintf(buf, sizeof(buf), "OK cal %s=%.0f %.0f %.0f%s, target cleared", black ? "black" : "white",
+           dst[0], dst[1], dst[2], cal2pt() ? ", cal=2pt active" : "");
+  return buf;
+}
+
+String runCommand(String line, bool fromSerial) {
   line.trim();
   int sp = line.indexOf(' ');
   String cmd = sp < 0 ? line : line.substring(0, sp); cmd.toUpperCase();
@@ -263,6 +341,7 @@ String runCommand(String line) {
     if (!okNum(arg, 0, 100, v)) return "ERR CONC needs 0-100 %";
     conc = v; char buf[24]; snprintf(buf, sizeof(buf), "OK conc=%.2f", conc); return buf;
   }
+  if (cmd == "CAL") return runCal(arg, fromSerial);
   if (cmd == "PAUSE")  { paused = true;  return "OK paused, sample=" + sampleId; }
   if (cmd == "RESUME") { paused = false; return "OK resumed, sample=" + sampleId; }
   return "ERR unknown command";
@@ -272,7 +351,7 @@ void handleSerial() {
   if (!Serial.available()) return;
   String line = Serial.readStringUntil('\n'); line.trim();
   if (!line.length()) return;
-  Serial.println(runCommand(line));
+  Serial.println(runCommand(line, true));
 }
 
 void onMqttMessage(char *topic, byte *payload, unsigned int len) {
@@ -284,7 +363,7 @@ void onMqttMessage(char *topic, byte *payload, unsigned int len) {
     line[i] = (char)payload[i];
   }
   line[len] = '\0';
-  String reply = runCommand(String(line));
+  String reply = runCommand(String(line), false);
   Serial.println(String("MQTT> ") + line + " -> " + reply);   // Serial Monitor sees app commands too
   mqtt.publish(MQTT_ACK_TOPIC, reply.c_str());
   if (reply.startsWith("OK")) lastSample = millis() - SAMPLE_INTERVAL_MS;   // publish a fresh reading now
@@ -293,6 +372,9 @@ void onMqttMessage(char *topic, byte *payload, unsigned int len) {
 void setup() {
   Serial.begin(115200);
   Wire.begin(21, 22);
+  prefs.begin("tcscal", false);
+  loadCal();
+  Serial.println(calStatus());
   tcsFound = tcs.begin();
   if (!tcsFound) Serial.println("TCS34725 not found");
   dht.begin();
@@ -305,7 +387,7 @@ void setup() {
   mqtt.setBufferSize(512);   // default 256 B silently drops full payloads
   mqtt.setCallback(onMqttMessage);
   mqtt.setKeepAlive(10);   // broker notices a dead rig in ~15 s
-  Serial.println("Ready. Commands: ID, CAPTURE, TARGET, BATH, FABRIC, DYE, CONC");
+  Serial.println("Ready. Commands: ID, CAPTURE, TARGET, BATH, FABRIC, DYE, CONC, PAUSE, RESUME, CAL");
 }
 
 void loop() {
@@ -318,6 +400,6 @@ void loop() {
     readAll(); showOLED();
     if (paused) Serial.println("Paused; nothing published (send RESUME)");
     else if (colourOk) publishReading();
-    else Serial.println("No colour reading (TCS34725 missing or dark); nothing published");
+    else Serial.println(rawSat && cal2pt() ? "Colour saturated; nothing published" : "No colour reading (TCS34725 missing or dark); nothing published");
   }
 }

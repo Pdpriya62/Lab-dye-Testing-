@@ -104,10 +104,14 @@ No. The code is stored in the ESP32's flash memory and runs every time it gets p
 | `FABRIC cotton` | Records the fabric name. | `OK` |
 | `DYE reactive_red` | Records the dye name. | `OK` |
 | `CONC 2.5` | Records the dye concentration. | `OK` |
+| `CAL` | Shows the colour calibration in use. | `OK cal=clear (black missing, white missing)` |
+| `CAL BLACK` | **Serial only.** TCS box on matte black (velvet or black card): stores the black reference. Clears the target. | `OK cal black=310 290 270, target cleared` |
+| `CAL WHITE` | **Serial only.** TCS box on plain white paper: stores the white reference. With both stored, readings switch to `cal` = `2pt` and white reads L ≈ 100. Clears the target. | `OK cal white=21000 15000 9000, cal=2pt active, target cleared` |
+| `CAL CLEAR` | **Serial only.** Erases the stored calibration; back to `cal` = `clear`. | `OK cal=clear (stored calibration erased, target cleared)` |
 
 Anything else gets `Unknown command`. Commands are not case-sensitive.
 
-**Settings are lost on reset or power loss.** The target, `BATH` and `ID` go back to their defaults. Send them again after every restart.
+**Settings are lost on reset or power loss.** The target, `BATH` and `ID` go back to their defaults. Send them again after every restart. Only the `CAL BLACK` / `CAL WHITE` calibration is kept (in flash). The reply values in the `CAL` rows above are examples, not measured.
 
 ### What `BATH` does exactly
 
@@ -142,6 +146,7 @@ Example JSON line from the ESP32:
 | `deltaE` | calculated | Colour difference between the sample and the target (CIE76 formula). | Below about 1 = match. 2–3 and above = visible difference. |
 | `target_L/a/b` | – | The target colour ΔE is measured against. | – |
 | `target_set` | – | `false` = no target set yet; ΔE is against a placeholder grey (50, 0, 0) and is **meaningless**. `true` after `CAPTURE` or `TARGET`. | `true` during a real test. |
+| `cal` | – | `2pt` = two-point black/white calibration, `clear` = old clear-channel method. Never compare L, a, b or ΔE across the two. | `2pt` after `CAL BLACK` + `CAL WHITE`. |
 | `bath_temp` | DS18B20 | Dye-bath temperature (°C). | Within ±2 °C of the set point. |
 | `setpoint_c` | – | Bath set point from the `BATH` command. Default 60. | – |
 | `bath_alert` | calculated | `true` when the bath is outside set point ±2 °C (only after a `BATH` command). | `false`. |

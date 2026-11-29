@@ -64,6 +64,8 @@ The fabric is measured inside a cardboard box, 21 × 16 × 8.5 cm, with the 21 �
 ### Every 3 seconds (`readAll()`, `showOLED()`, `publishReading()`)
 1. **Colour:** the TCS34725 runs at `GAIN_1X` with 154 ms integration. Raw counts are divided by the clear channel, scaled to 0–255 and multiplied by per-channel calibration gains `CAL_R = 1.0`, `CAL_G = 1.585`, `CAL_B = 2.708`. These gains make white paper read neutral grey (`130 130 130`). Each reading is the per-channel median of 3 sensor reads, so one bumped or flickering read does not move ΔE.
 2. **Lab:** RGB is converted sRGB to linear RGB to XYZ (D65) to CIE Lab.
+**Two-point calibration (`cal` = `2pt`, 2026-11-29):** after `CAL BLACK` (TCS box on matte black) and `CAL WHITE` (white paper) over serial, the firmware maps each raw channel linearly between the stored black (0) and white (1.0) counts, converts that linear RGB straight to XYZ and Lab (D65), and derives the sent R, G, B by sRGB encoding. White paper then reads L ≈ 100. Without it (`cal` = `clear`) the clear-channel method above is used. The two methods give different numbers for the same fabric, so they must never be mixed; every message says which one was used. The calibration is stored in flash and refused over MQTT.
+
 3. **ΔE:** CIE76, ΔE = √(ΔL² + Δa² + Δb²), against the target Lab.
 4. **Bath alert:** once `BATH` is set, the alert is on when the bath is more than `BATH_TOL` (2.0 °C) from the set point.
 5. **OLED:** sample ID, ΔE, RGB, bath, room, light, and an alert or MQTT status line.
@@ -104,6 +106,8 @@ On connect the rig publishes a retained `online` to `rvu/team11/labdip/status`. 
 | `sample_results.csv` | **synthetic** | `generate_labdip_data.py` | 60 samples, one row each: recipe, target and measured Lab, ΔE76, ΔE2000, PASS/FAIL, bath statistics, conditions at measurement, main deviation driver |
 | `sensor_readings.csv` | **synthetic** | `generate_labdip_data.py` | time series for the same samples, one row per 30 s (ramp, hold, cool phases) |
 | `trials_real.csv` | real | `logger.py` | readings logged from the rig |
+| `allbardata.csv` | **real, external** | shared by email by the author of the *Fibers* 2025 paper on predicting dry colour from wet-state data in squeeze-roll dyeing (doi 10.3390/fib13040047) | 762 swatches × 4 squeeze pressures: dry Lab and wet Lab. No recipe or bath conditions. Gitignored. For the planned wet-to-dry model (`edge_ai.md` item 12) |
+| `results/wet_dry_metrics.csv` | output | `wet_dry.py` | wet-to-dry model comparison (batch-grouped CV); best small model poly3, mean CIEDE2000 error 2.13 against 13.10 with no correction |
 | `test_real.csv` | hand-made test set | by hand | a few readings for `compare_live.py --replay` |
 | `compared_log.csv` | output | `compare_live.py` | per-reading comparison results |
 
@@ -176,6 +180,14 @@ The locked white balance gives every raw photo a strong green cast: white paper 
 
 The camera-vs-sensor ΔE is an agreement check, not a calibrated comparison: the TCS34725 RGB is normalised by its clear channel, the camera's by the white reference. On the yellow test swatch the two agreed on hue (TCS 98°, camera 101°). They did not agree on lightness or chroma: the TCS read `L 54.9 a -1.6 b 11.0`, the camera `L 87.3 a -10.2 b 52.4`.
 
+### Sample QR label (planned, `camera/qr.py`)
+The Pi decodes the QR label in the photo with OpenCV. The text is untrusted, so it is sent to the rig as `ID <text>` only when it matches the firmware rule (1-24 letters, digits, space, `_ . -`); anything else, such as a label holding a command, is rejected. `qr_mask()` marks the label area so it can be left out of colour, levelness and texture (not wired into `cam_capture.py` yet).
+
+### Texture (planned edge AI, `edge_ai.md` item 4)
+Main model: Ultralytics YOLOv8n-cls, exported to NCNN for the Raspberry Pi 4 (`camera/texture_yolo.py`). Photos are captured with `camera/texture_capture.py` (laptop webcam for now, Pi camera later) as grayscale centre squares; each capture session goes wholly into train or validation. The model outputs one of cotton, denim, wool, polyester, or `unknown` below the confidence threshold. Fallback for fabrics that were not trained: the enrolment model below.
+
+`camera/texture.py` tells cotton, denim, wool and polyester apart from the weave in the photo, ignoring colour (grayscale input). `camera/texture_train.py` exports MobileNetV3-Small (ImageNet weights, optionally fine-tuned on public fabric photos) as `texture_model.onnx`, which turns 9 tiles of the photo into one feature vector. At demo start, 3 photos of each fabric are enrolled; a new photo gets the label of the most similar enrolled fabric, or `unknown` below the similarity threshold (`--thresh`, default 0.80). Not yet tested on real fabric photos or on the Pi, and not yet in the `.../cam` payload.
+
 The levelness grid only means something when the fabric fills the whole camera view. Grid cells that fall on the white paper around a small swatch, or on a shadow, give false "uneven" values.
 
 ## 9. Android app (LabDip Monitor)
@@ -203,7 +215,7 @@ CIE76 is cheap enough for the ESP32. CIEDE2000 matches how people see colour dif
 
 ## 12. Limits and not done
 - **Synthetic training data:** the models in `results/` describe the simulation, not real dyeing. Retrain with `python analyze.py trials_real.csv` once enough real dips are logged.
-- **Calibration:** both colour sensors are calibrated against white paper only (2026-11-12), not against certified reference tiles or a spectrophotometer. The TCS34725 divides by its clear channel, so it measures hue and saturation but not true lightness: white paper reads L ≈ 55, not 100. Strong blues may clip, because the blue channel is multiplied by 2.7. Readings in `trials_real.csv` taken before 2026-11-12 used the old settings (`GAIN_4X`, gains 1.0) and must not be mixed with newer ones.
+- **Calibration:** the TCS two-point black/white calibration (2026-11-29) fixes lightness but is not checked against a spectrophotometer, and treats the sensor's RGB as sRGB primaries (no fitted colour matrix). Before it, both colour sensors were calibrated against white paper only (2026-11-12), not against certified reference tiles or a spectrophotometer. The TCS34725 divides by its clear channel, so it measures hue and saturation but not true lightness: white paper reads L ≈ 55, not 100. Strong blues may clip, because the blue channel is multiplied by 2.7. Readings in `trials_real.csv` taken before 2026-11-12 used the old settings (`GAIN_4X`, gains 1.0) and must not be mixed with newer ones.
 - **BH1750 placement:** it measures room light, outside the sealed box. `compare_live.py` still compares lux with a 1200 lux light-box target, so its lighting flag does not apply to this build.
 - **TCS34725 is a low-cost sensor**, not a spectrophotometer. Results show trends and likely causes, not certified shade approval.
 - **DHT11** has coarse resolution (±2 °C, ±5 %RH). The synthetic set models a DHT22 by default.
