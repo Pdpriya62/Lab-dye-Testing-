@@ -11,7 +11,7 @@ Looks at a photo of fabric and says `cotton`, `denim`, `wool` or `polyester` (or
 
 ## Package contents
 ```
-pi_texture/
+LabDip_Pi4_Fabric_Texture_Model_<date>/
   best_ncnn_model/        the model (model.ncnn.param, model.ncnn.bin, metadata.yaml)
   best.pt                 the same model in PyTorch format, needed only for retraining
   texture_yolo.py         predict / capture split / retrain / export
@@ -34,7 +34,7 @@ Do not `pip install opencv-python` on top: the apt OpenCV is enough, and two Ope
 
 ## 2. Run it
 ```
-cd pi_texture
+cd LabDip_Pi4_Fabric_Texture_Model_2026-11-29      # the unzipped folder
 python texture_yolo.py predict --model best_ncnn_model --picamera      # live, q quits (needs a desktop)
 rpicam-still -n -o test.jpg && python texture_yolo.py predict --model best_ncnn_model --file test.jpg
 ```
