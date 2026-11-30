@@ -29,4 +29,12 @@ data class Reading(
     val fabric: String? = null,
     val dye: String? = null,
     @SerialName("dye_conc") val dyeConc: Double? = null,
+    // Colour method: "2pt" (black/white calibration) or "clear"; readings of different methods must not be compared
+    val cal: String? = null,
+    // Wet swatch: predicted dry colour from the rig's on-device wet-to-dry model (only sent with WET on and cal=2pt)
+    val wet: Boolean = false,
+    @SerialName("dry_L") val dryL: Double? = null,
+    @SerialName("dry_a") val dryA: Double? = null,
+    @SerialName("dry_b") val dryB: Double? = null,
+    @SerialName("dry_deltaE") val dryDeltaE: Double? = null,
 )

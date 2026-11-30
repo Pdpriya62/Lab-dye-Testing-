@@ -25,6 +25,19 @@ fun labToRgb(l: Double, a: Double, b: Double): Triple<Int, Int, Int> {
     return Triple(to255(r), to255(g), to255(bl))
 }
 
+/**
+ * "#1F4E79" or "1F4E79" to CIE Lab (D65), or null when it is not exactly 6 hex digits.
+ * A hex code is a screen colour (sRGB): fine as a target, but deep dye shades may lie outside it.
+ */
+fun hexToLab(hex: String): Triple<Double, Double, Double>? {
+    val h = hex.trim().removePrefix("#")
+    if (!HEX6.matches(h)) return null
+    val v = h.toInt(16)
+    return rgbToLab(v shr 16 and 0xFF, v shr 8 and 0xFF, v and 0xFF)
+}
+
+private val HEX6 = Regex("[0-9A-Fa-f]{6}")
+
 /** Port of the firmware's rgb2lab(); kept for tests and the round-trip check. */
 fun rgbToLab(r: Int, g: Int, b: Int): Triple<Double, Double, Double> {
     fun lin(c: Int): Double {

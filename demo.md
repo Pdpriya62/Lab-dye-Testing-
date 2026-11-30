@@ -107,6 +107,7 @@ No. The code is stored in the ESP32's flash memory and runs every time it gets p
 | `CAL` | Shows the colour calibration in use. | `OK cal=clear (black missing, white missing)` |
 | `CAL BLACK` | **Serial only.** TCS box on matte black (velvet or black card): stores the black reference. Clears the target. | `OK cal black=310 290 270, target cleared` |
 | `CAL WHITE` | **Serial only.** TCS box on plain white paper: stores the white reference. With both stored, readings switch to `cal` = `2pt` and white reads L ≈ 100. Clears the target. | `OK cal white=21000 15000 9000, cal=2pt active, target cleared` |
+| `WET 1.0` | The swatch is wet (squeezed at about 1.0 bar; 0.5-4 accepted). With `cal` = `2pt` every reading also carries the predicted dry colour: `dry_L`, `dry_a`, `dry_b`, `dry_deltaE`. `WET OFF` ends it. | `OK wet=on pressure=1.0 bar` |
 | `CAL CLEAR` | **Serial only.** Erases the stored calibration; back to `cal` = `clear`. | `OK cal=clear (stored calibration erased, target cleared)` |
 
 Anything else gets `Unknown command`. Commands are not case-sensitive.

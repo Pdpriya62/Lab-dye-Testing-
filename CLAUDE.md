@@ -48,12 +48,13 @@ MQTT topics (broker `broker.hivemq.com:1883`): `rvu/team11/labdip/data`, `/cmd`,
 - Two ΔE scales: firmware, OLED, app and `trials_real.csv` use CIE76; `compare_live.py`, `sample_results.csv` and `cam_capture.py` use CIEDE2000. Never compare them directly.
 
 ### Firmware
-- Calibration constants `CAL_R = 1.0`, `CAL_G = 1.585`, `CAL_B = 2.708` at `TCS34725_GAIN_1X`, 154 ms (white paper, 2026-11-12): the `cal` = `clear` method. Two-point method (`cal` = `2pt`, 2026-11-29): `CAL BLACK` + `CAL WHITE` raw counts stored in flash (`Preferences` namespace `tcscal`). Changing gain or integration means recalibrating both (procedure in `README.md`).
+- Calibration constants `CAL_R = 1.0`, `CAL_G = 1.585`, `CAL_B = 2.708` (white paper, 2026-11-12, measured at `GAIN_1X`; ratios, so still valid): the `cal` = `clear` method. Sensor runs at `TCS34725_GAIN_60X` (`TCS_GAIN`), 154 ms, since 2026-11-29: at 1X white gave only ~30 raw counts. The firmware stores the gain with the references and erases them if `TCS_GAIN` changes. Two-point method (`cal` = `2pt`, 2026-11-29): `CAL BLACK` + `CAL WHITE` raw counts stored in flash (`Preferences` namespace `tcscal`). Changing gain or integration means recalibrating both (procedure in `README.md`).
 - `CAL BLACK` / `CAL WHITE` / `CAL CLEAR` stay serial-only (refused over MQTT, public broker); only the read-only `CAL` status works over MQTT. Any calibration change clears the target.
 - Every command argument is range-checked or whitelisted (public broker). MQTT commands over 64 bytes are dropped. Keep firmware limits identical to the app's `RigCommands`; change both together.
 - New JSON fields must also go into the app's `ReadingParser` (with range checks), `android-app/tools/fake_rig.py`, `logger.py` and the docs.
 - Changes must compile: `arduino-cli compile --fqbn esp32:esp32:esp32 lab_dip_esp32`.
-- `mqtt.setBufferSize(512)` stays: the 256 B default silently drops full payloads.
+- `mqtt.setBufferSize(768)`, `StaticJsonDocument<1024>`, `out[640]` stay (raised 2026-11-30 for the `dry_*` fields): smaller buffers silently drop full payloads.
+- Wet-to-dry model: `lab_dip_esp32/wet_dry_model.h` (gitignored, from `allbardata.csv`) is included only if present (`__has_include`). `WET <0.5-4>` / `WET OFF`; `dry_*` fields only when `cal` = `2pt`.
 
 ### Python
 - Camera changes: run `python camera/test_cam_capture.py`; texture: `python camera/test_texture.py`; QR: `python camera/test_qr.py`; wet-to-dry: `python test_wet_dry.py`.
@@ -79,7 +80,11 @@ MQTT topics (broker `broker.hivemq.com:1883`): `rvu/team11/labdip/data`, `/cmd`,
 ## Status
 Newest first.
 
+### 2026-11-30
+- Wet-to-dry model in the rig firmware: `WET <pressure>` / `WET OFF`, JSON `wet`, `dry_L/a/b`, `dry_deltaE` (only with `cal=2pt`); buffers raised (JSON 1024 B, out 640 B, MQTT 768 B). Measured on the ESP32: 18.38 µs per call, 604 B (`edge_bench_esp32`). White paper reads L 100.0 with `cal=2pt`. App: parses/validates `cal`, `wet`, `dry_*`; hex colour-code target in Controls (`hexToLab()`); 48 unit tests pass, lint 0 errors. `logger.py` + `fake_rig.py` carry the new fields; `start_demo.bat` logs to `demo_trials_v3.csv`. Added `pitch.md` (5 speakers, rubric-mapped, novelty, Q&A), `writeup.md` (handwritten SEE write-up), `report_updates_reference.md` (what changed after the report/PPT; report and PPT unchanged). Found: a loose DHT11 makes the ESP32 reboot (interrupt WDT in the DHT library).
+
 ### 2026-11-29
+- TCS gain raised to `GAIN_60X` (white paper gave only 27-31 raw counts at 1X, so `CAL BLACK` could never pass the 200-count span check). Firmware uploaded to the rig on COM9; rig on Wi-Fi "408", MQTT online. Demo running via `start_demo.bat` (logger now writes `demo_trials_v2.csv`, the old file has the pre-`cal` header).
 - Firmware: TCS two-point calibration (`CAL`, serial-only `CAL BLACK` / `CAL WHITE` / `CAL CLEAR`, stored in flash, clears the target, saturated readings not published), new JSON field `cal` (`2pt` / `clear`). Compiles (77 % flash). `fake_rig.py` sends `cal`; `logger.py` logs it and refuses to append to an older-format CSV. App not changed yet (its parser ignores unknown keys): `cal` still to add to `ReadingParser`, Room (schema v2) and CSV export. Not yet run on the rig.
 - Texture YOLO trained on public TextileClass-7 (CC BY 4.0; 4 classes, re-split by garment): held-out test top-1 0.827 (wool weakest, 0.71), NCNN agrees with PyTorch 260/260. Pi handover package `dist/pi_texture.zip` + `camera/pi_texture_handover.md`. Dataset in gitignored `datasets_ext/`.
 - Pi is a Raspberry Pi 4 Model B (camera version still unknown). Texture model is now Ultralytics YOLOv8n-cls exported to NCNN, trained with the laptop webcam for now: `camera/texture_capture.py`, `camera/texture_yolo.py` (split / train / export / predict). Checked end to end on synthetic patterns (NCNN 5.6 MB, ~20 ms per photo on the laptop); no real fabric trained yet. Enrolment model `camera/texture.py` kept as fallback. Installed `ultralytics`, `ncnn`, `pnnx`; removed the duplicate `opencv-python-headless`; Ultralytics `sync` set to False.

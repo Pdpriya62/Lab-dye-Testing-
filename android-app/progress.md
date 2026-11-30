@@ -2,6 +2,11 @@
 
 Update after every completed prompt or task. Newest first.
 
+## 2026-11-30
+- Controls: target from a **hex colour code** (`#1F4E79`): `hexToLab()` in `ColorMath.kt` (sRGB, D65, same maths as the firmware), fills L, a, b and sends `TARGET`. Pantone stays future work (licensed values).
+- `ReadingParser` / `Reading`: new optional fields `cal` (whitelist `2pt` / `clear`), `wet`, `dry_L`, `dry_a`, `dry_b`, `dry_deltaE` (range-checked), from the firmware's wet-to-dry mode. Parsed and validated; not stored in Room yet.
+- `testDebugUnitTest` 48 pass (new: wet-to-dry fields, hex conversion), `lintDebug` 0 errors, `assembleDebug` ok.
+
 ## 2026-11-29
 - Firmware sends a new field `cal` (`2pt` = two-point black/white TCS calibration, `clear` = old clear-channel method). `tools/fake_rig.py` now sends `"cal": "2pt"`. The app ignores it for now (`ignoreUnknownKeys`), so nothing breaks.
 - Next for the app: `cal` in `ReadingParser` (whitelist `2pt` / `clear`, unit test), Room schema version 2 migration, CSV export column, show it on Live. Readings with different `cal` values must not be compared.

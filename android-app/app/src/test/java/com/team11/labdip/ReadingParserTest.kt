@@ -37,6 +37,20 @@ class ReadingParserTest {
         assertEquals(412.0, parse(valid.replace("\"light_lux\":1180", "\"light_lux\":412.0")).getOrThrow().lightLux!!, 1e-9)
     }
 
+    @Test fun wetToDryAndCalFields() {
+        val wet = valid.replace("\"dye_conc\":2", "\"dye_conc\":2,\"cal\":\"2pt\",\"wet\":true,\"dry_L\":48.1,\"dry_a\":51.2,\"dry_b\":27.9,\"dry_deltaE\":7.3")
+        val r = parse(wet).getOrThrow()
+        assertEquals("2pt", r.cal)
+        assertTrue(r.wet)
+        assertEquals(48.1, r.dryL!!, 1e-9)
+        assertEquals(7.3, r.dryDeltaE!!, 1e-9)
+        assertFalse(parse(valid).getOrThrow().wet)
+        assertNull(parse(valid).getOrThrow().dryL)
+        assertTrue(parse(wet.replace("\"dry_L\":48.1", "\"dry_L\":101")).isFailure)
+        assertTrue(parse(wet.replace("\"dry_deltaE\":7.3", "\"dry_deltaE\":-1")).isFailure)
+        assertTrue(parse(wet.replace("\"cal\":\"2pt\"", "\"cal\":\"x\"")).isFailure)
+    }
+
     @Test fun unknownKeysIgnored() {
         assertTrue(parse(valid.replace("{", "{\"extra\":123,")).isSuccess)
     }

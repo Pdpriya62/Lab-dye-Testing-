@@ -41,7 +41,14 @@ object ReadingParser {
         check("target_L", targetL, 0.0, 100.0)
         check("target_a", targetA, -128.0, 128.0)
         check("target_b", targetB, -128.0, 128.0)
+        check("dry_L", dryL, 0.0, 100.0)
+        check("dry_a", dryA, -128.0, 128.0)
+        check("dry_b", dryB, -128.0, 128.0)
+        check("dry_deltaE", dryDeltaE, 0.0, 300.0)
+        require(cal == null || cal in CAL_METHODS) { "unknown cal method" }
     }
+
+    private val CAL_METHODS = setOf("2pt", "clear")
 
     private fun check(name: String, v: Double?, min: Double, max: Double) {
         if (v == null) return

@@ -149,8 +149,9 @@ No public lab-dip recipe + outcome dataset was found. Papers that built their ow
 - [ ] Item 4 enrolment fallback: optionally fine-tune on the Fabrics dataset, keep only the 4 classes (split by garment)
 - [ ] Item 4: `texture`, `texture_conf` in the `.../cam` payload, `camera_log.csv`, app `CameraRepository` + camera card, docs
 - [x] Item 12 wet-to-dry: `wet_dry.py` + `test_wet_dry.py`, poly3 model exported to C (2026-11-28)
-- [ ] Item 12: run `edge_bench_esp32` on the ESP32 and record the latency
-- [ ] Item 12: firmware dry-Lab fields after the TCS calibration (+ app `ReadingParser`, `fake_rig.py`, `logger.py`, docs, compile check); check on our own wet/dry swatch pairs
+- [x] Item 12: ESP32 latency measured: 18.38 µs per call, 604 B (2026-11-30)
+- [x] Item 12: in the rig firmware (`WET`, `dry_*` fields), app parser, `fake_rig.py`, `logger.py` (2026-11-30)
+- [ ] Item 12: check on our own wet/dry swatch pairs
 - [ ] Item 1 bath anomaly: needs real bath-temperature logs from Kadam dyeing first (`sensor_readings.csv` has no fault labels to test against), `emlearn` model on the ESP32, `anomaly` field (+ app, `fake_rig.py`, `logger.py`, docs)
 - [ ] Item 3 defect classifier: pre-train on ZJU-Leaper / TILDA, enrol or fine-tune on our own uneven / stain swatches
 - [ ] Item 6 cause model on the Pi (synthetic dataset until real dips exist, labelled so)
@@ -162,7 +163,8 @@ No public lab-dip recipe + outcome dataset was found. Papers that built their ow
 - [ ] Item 10: SQLite store on the Pi for photos, readings, labels
 - [x] Item 11 tools: `edge_bench.py` (Pi/laptop: size, latency, peak RAM to `results/edge_metrics.csv`), `edge_bench_esp32/` (2026-11-28). Laptop texture: 3.72 MB, 16.5 ms per photo (9 tiles), peak RAM 159 MB
 - [ ] Item 11: run both on the real devices (Pi, ESP32) and put the numbers in the paper
-- [ ] Colour-code / Pantone target (section 3)
+- [x] Hex colour-code target in the app (2026-11-30): Controls, "Set from hex", converted with `hexToLab()` and sent as `TARGET L a b`
+- [ ] Pantone target (needs a licensed `shade_library.csv`); hex/code target in `cam_capture.py` / `compare_live.py`
 - [ ] Paper and slides: edge AI section with the measured numbers; data labelled synthetic / real external / real own
 
 ## 8. Open decisions

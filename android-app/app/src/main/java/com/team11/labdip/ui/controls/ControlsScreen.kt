@@ -56,7 +56,7 @@ fun ControlsRoute(onBack: () -> Unit, vm: ControlsViewModel = viewModel(factory 
     val state by vm.state.collectAsStateWithLifecycle()
     ControlsScreen(
         state, onBack, vm::edit,
-        onCapture = vm::capture, onSetId = vm::setSampleId, onSetTarget = vm::setTarget,
+        onCapture = vm::capture, onSetId = vm::setSampleId, onSetTarget = vm::setTarget, onSetHex = vm::setTargetHex,
         onSetBath = vm::setBath, onSetDetails = vm::setDetails,
         onPause = vm::pause, onResume = vm::resume,
     )
@@ -74,6 +74,7 @@ fun ControlsScreen(
     onSetDetails: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onSetHex: () -> Unit = {},
 ) {
     val f = state.form
     val on = state.canSend
@@ -108,6 +109,12 @@ fun ControlsScreen(
                     LabField("b", f.targetB, null, modifier = Modifier.weight(1f), signed = true) { v -> onEdit { it.copy(targetB = v) } }
                 }
                 PillButton("Set target", onSetTarget, Modifier.fillMaxWidth(), enabled = on)
+                Text("Or a hex colour code (a screen colour, so approximate for fabric):", style = LabType.small, color = InkSoft)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LabField("Hex, e.g. #1F4E79", f.targetHex, null, modifier = Modifier.weight(1f)) { v -> onEdit { it.copy(targetHex = v) } }
+                    Spacer(Modifier.width(8.dp))
+                    PillButton("Set from hex", onSetHex, enabled = on)
+                }
             }
 
             Section("Swap fabric") {

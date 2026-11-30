@@ -15,7 +15,7 @@ except ModuleNotFoundError as exc:
   raise
 
 FIELDS = ["sample_id","timestamp","fabric","dye","dye_conc","deltaE","R","G","B","L","a","b",
-          "ambient_temp","humidity","light_lux","bath_temp","setpoint_c","bath_alert","cal"]
+          "ambient_temp","humidity","light_lux","bath_temp","setpoint_c","bath_alert","cal","wet","dry_L","dry_a","dry_b","dry_deltaE"]
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="broker.hivemq.com"); ap.add_argument("--topic", default="rvu/team11/labdip/data")

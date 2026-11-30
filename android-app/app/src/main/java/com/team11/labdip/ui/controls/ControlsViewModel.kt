@@ -11,6 +11,7 @@ import com.team11.labdip.data.mqtt.ConnectionState
 import com.team11.labdip.data.mqtt.MqttRepository
 import com.team11.labdip.data.mqtt.RigCommands
 import com.team11.labdip.data.mqtt.commandTopic
+import com.team11.labdip.data.model.hexToLab
 import com.team11.labdip.data.settings.SettingsRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /** Text as typed; checked by [RigCommands] only when sent. */
 data class ControlsForm(
@@ -32,6 +34,7 @@ data class ControlsForm(
     val targetL: String = "",
     val targetA: String = "",
     val targetB: String = "",
+    val targetHex: String = "",
 )
 
 enum class LogKind { Sent, Reply, Problem }
@@ -104,6 +107,15 @@ class ControlsViewModel(
     fun resume() = send(listOf(RigCommands.resume()))
     fun setSampleId() = send(listOf(RigCommands.id(form().sampleId)))
     fun setTarget() = form().let { send(listOf(RigCommands.target(it.targetL, it.targetA, it.targetB))) }
+
+    /** Hex colour code to Lab: fills the L, a, b fields (so the user sees the values) and sends TARGET. */
+    fun setTargetHex() {
+        val lab = hexToLab(form().targetHex)
+            ?: return local.update { it.copy(error = "Hex code needs 6 digits, like #1F4E79") }
+        val (l, a, b) = lab.toList().map { String.format(Locale.US, "%.2f", it) }
+        edit { it.copy(targetL = l, targetA = a, targetB = b) }
+        setTarget()
+    }
     fun setBath() = send(listOf(RigCommands.bath(form().bath)))
 
     fun setDetails() {

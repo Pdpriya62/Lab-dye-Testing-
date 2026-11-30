@@ -23,6 +23,8 @@
  *   CAL                show the colour calibration in use
  *   CAL BLACK / CAL WHITE / CAL CLEAR   two-point calibration: TCS box on matte black, then on white paper.
  *                      SERIAL ONLY (refused over MQTT: the broker is public). Saved in flash; clears the target.
+ *   WET 1.0 / WET OFF  the swatch is wet (squeezed at about 1.0 bar, 0.5-4): with cal=2pt the rig also publishes the
+ *                      predicted DRY colour (dry_L, dry_a, dry_b, dry_deltaE) from the on-device wet-to-dry model
  */
 #include <Wire.h>
 #include <WiFi.h>
@@ -39,6 +41,15 @@
 #include <math.h>
 #include <time.h>
 #include "secrets.h"   // WIFI_SSID, WIFI_PASS; copy secrets.example.h if missing
+// Wet-to-dry colour model (edge_ai.md item 12), made by: python wet_dry.py --export poly3 --header lab_dip_esp32/wet_dry_model.h
+// It is derived from allbardata.csv (shared privately by the paper's authors, gitignored), so it is optional:
+// without the header the firmware builds as before and WET replies that the model is missing.
+#if __has_include("wet_dry_model.h")
+#include "wet_dry_model.h"
+#define HAVE_WET_DRY 1
+#else
+#define HAVE_WET_DRY 0
+#endif
 
 // ---------- USER SETTINGS ----------
 const char* MQTT_HOST = "broker.hivemq.com";   // public test broker; use your own for real trials
@@ -64,7 +75,10 @@ const uint16_t CAL_MIN_SPAN = 200; // white must read at least this many counts 
 #define OLED_W 128
 #define OLED_H 64
 
-Adafruit_TCS34725 tcs(TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_1X);   // 4X saturated on white paper with the LED on
+// 60X: at 1X white paper gave only ~30 raw counts, too few for the two-point calibration (2026-11-29).
+// The clear-channel gains CAL_R/G/B are ratios, so they stay valid at any gain.
+#define TCS_GAIN TCS34725_GAIN_60X
+Adafruit_TCS34725 tcs(TCS34725_INTEGRATIONTIME_154MS, TCS_GAIN);
 #define DHT_PIN 27
 #define DHT_TYPE DHT11
 DHT dht(DHT_PIN, DHT_TYPE);
@@ -84,6 +98,10 @@ bool haveTarget = false;   // false until CAPTURE or TARGET; deltaE is against t
 bool tcsFound = false;
 bool colourOk = false;     // true only when the last TCS34725 read returned light; no colour = nothing published
 unsigned long lastSample = 0;
+bool wetMode = false;      // WET: the swatch under the sensor is wet; predict its dry colour
+float wetPress = 1.0;      // squeeze pressure (bar) passed to the model; training data covers 0.5-4
+bool haveDry = false;      // dry prediction valid for the last reading
+float dryL, dryA, dryB, dryDE;
 bool paused = false;       // PAUSE: keep reading and showing, but publish nothing, so a fabric swap is not logged under the old sample ID
 Preferences prefs;         // flash storage for the two-point calibration
 float blackRaw[3], whiteRaw[3];
@@ -152,6 +170,16 @@ void readAll() {
     rgb2lab(R, G, B, cur.L, cur.a, cur.bb);
   }
   cur.dE = deltaE76(cur.L, cur.a, cur.bb, targetL, targetA, targetB);
+  haveDry = false;
+#if HAVE_WET_DRY
+  if (wetMode && cal2pt()) {   // the model was trained on true Lab: only meaningful on the two-point scale
+    float o[3];
+    wetToDry(cur.L, cur.a, cur.bb, wetPress, o);
+    dryL = constrain(o[0], 0, 100); dryA = constrain(o[1], -128, 128); dryB = constrain(o[2], -128, 128);
+    dryDE = deltaE76(dryL, dryA, dryB, targetL, targetA, targetB);
+    haveDry = true;
+  }
+#endif
   float t_amb = dht.readTemperature(), h_amb = dht.readHumidity();
   cur.ambT = t_amb;   // NAN when the DHT11 read fails; publishReading() then leaves the field out
   cur.hum = h_amb;
@@ -224,7 +252,7 @@ String isoTime() {
   char buf[25]; strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &t); return String(buf);
 }
 void publishReading() {
-  StaticJsonDocument<512> d;
+  StaticJsonDocument<1024> d;   // ~30 fields with copied strings; 512 overflowed silently once dry_* were added
   d["sample_id"] = sampleId; d["timestamp"] = isoTime();
   d["deltaE"] = round(cur.dE * 100) / 100.0;
   d["R"] = (int)cur.r; d["G"] = (int)cur.g; d["B"] = (int)cur.b;
@@ -238,10 +266,15 @@ void publishReading() {
   d["target_L"] = round(targetL * 100) / 100.0; d["target_a"] = round(targetA * 100) / 100.0; d["target_b"] = round(targetB * 100) / 100.0;
   d["target_set"] = haveTarget;
   d["cal"] = cal2pt() ? "2pt" : "clear";   // which colour method made L, a, b: never mix the two
+  d["wet"] = wetMode;
+  if (haveDry) {   // predicted dry colour of a wet swatch (on-device model); left out when not computed
+    d["dry_L"] = round(dryL * 100) / 100.0; d["dry_a"] = round(dryA * 100) / 100.0; d["dry_b"] = round(dryB * 100) / 100.0;
+    d["dry_deltaE"] = round(dryDE * 100) / 100.0;
+  }
   if (fabric.length()) d["fabric"] = fabric;
   if (dye.length()) d["dye"] = dye;
   if (conc > 0) d["dye_conc"] = conc;
-  char out[512]; size_t n = serializeJson(d, out, sizeof(out));
+  char out[640]; size_t n = serializeJson(d, out, sizeof(out));
   mqtt.publish(MQTT_TOPIC, (const uint8_t*)out, n, false);
   Serial.println(out);  // also print to serial so you can log without Wi-Fi
 }
@@ -262,6 +295,10 @@ bool okNum(const String &v, float lo, float hi, float &out) {
 }
 
 void loadCal() {
+  if (prefs.getUChar("gain", 0xFF) != (uint8_t)TCS_GAIN) {   // references taken at another gain are meaningless now
+    if (prefs.isKey("hb") || prefs.isKey("hw")) Serial.println("Stored calibration is for another gain, erased");
+    prefs.clear(); haveBlack = haveWhite = false; return;
+  }
   haveBlack = prefs.getBool("hb", false) && prefs.getBytes("black", blackRaw, sizeof(blackRaw)) == sizeof(blackRaw);
   haveWhite = prefs.getBool("hw", false) && prefs.getBytes("white", whiteRaw, sizeof(whiteRaw)) == sizeof(whiteRaw);
   for (int k = 0; cal2pt() && k < 3; k++)
@@ -299,6 +336,7 @@ String runCal(const String &arg, bool fromSerial) {
   for (int k = 0; k < 3; k++) dst[k] = rawMed[k];
   prefs.putBytes(black ? "black" : "white", dst, sizeof(blackRaw));
   prefs.putBool(black ? "hb" : "hw", true);
+  prefs.putUChar("gain", (uint8_t)TCS_GAIN);
   (black ? haveBlack : haveWhite) = true;
   haveTarget = false;   // the target was measured on the old scale
   char buf[80];
@@ -342,6 +380,15 @@ String runCommand(String line, bool fromSerial) {
     conc = v; char buf[24]; snprintf(buf, sizeof(buf), "OK conc=%.2f", conc); return buf;
   }
   if (cmd == "CAL") return runCal(arg, fromSerial);
+  if (cmd == "WET") {
+    String a = arg; a.toUpperCase();
+    if (a == "OFF") { wetMode = false; return "OK wet=off"; }
+    if (!HAVE_WET_DRY) return "ERR wet-to-dry model not built into this firmware";
+    if (!okNum(arg, 0.5, 4.0, v)) return "ERR WET needs OFF or squeeze pressure 0.5-4 bar";
+    wetMode = true; wetPress = v;
+    char buf[56]; snprintf(buf, sizeof(buf), "OK wet=on pressure=%.1f bar%s", wetPress, cal2pt() ? "" : " (dry needs cal=2pt)");
+    return buf;
+  }
   if (cmd == "PAUSE")  { paused = true;  return "OK paused, sample=" + sampleId; }
   if (cmd == "RESUME") { paused = false; return "OK resumed, sample=" + sampleId; }
   return "ERR unknown command";
@@ -384,10 +431,10 @@ void setup() {
   oled.clearDisplay(); oled.setCursor(0, 0); oled.setTextColor(SSD1306_WHITE); oled.println("Connecting..."); oled.display();
   connectWiFi();
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
-  mqtt.setBufferSize(512);   // default 256 B silently drops full payloads
+  mqtt.setBufferSize(768);   // default 256 B silently drops full payloads; the dry_* fields push readings past 512
   mqtt.setCallback(onMqttMessage);
   mqtt.setKeepAlive(10);   // broker notices a dead rig in ~15 s
-  Serial.println("Ready. Commands: ID, CAPTURE, TARGET, BATH, FABRIC, DYE, CONC, PAUSE, RESUME, CAL");
+  Serial.println("Ready. Commands: ID, CAPTURE, TARGET, BATH, FABRIC, DYE, CONC, PAUSE, RESUME, CAL, WET");
 }
 
 void loop() {

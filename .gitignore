@@ -26,3 +26,5 @@ images/*
 # Downloaded public datasets (untrusted, credit their licences) and the Pi handover package
 datasets_ext/
 dist/
+# Wet-to-dry C model inside the firmware folder (derived from allbardata.csv)
+lab_dip_esp32/wet_dry_model.h

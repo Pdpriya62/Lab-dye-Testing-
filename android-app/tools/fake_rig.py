@@ -69,6 +69,12 @@ def reading(i):
     }
     if step % 17 != 16:  # now and then the DS18B20 "disconnects" and the firmware omits bath_temp
         d["bath_temp"] = round(bath, 1)
+    # The first quarter of each sample is "wet" (firmware WET on): wet reads darker, the rig adds its dry prediction
+    d["wet"] = step < a.per_sample // 4
+    if d["wet"]:
+        dL, dA, dB = L + 12.0, A * 0.92, B * 0.9
+        d["dry_L"], d["dry_a"], d["dry_b"] = round(min(dL, 100), 2), round(dA, 2), round(dB, 2)
+        d["dry_deltaE"] = round(math.sqrt((dL - tL) ** 2 + (dA - ta) ** 2 + (dB - tb) ** 2), 2)
     return d
 
 

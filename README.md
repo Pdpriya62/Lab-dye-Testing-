@@ -18,7 +18,7 @@ MQTT topics (default broker `broker.hivemq.com:1883`):
 | `rvu/team11/labdip/status` | rig to app | retained `online`; broker sets `offline` (last will) |
 | `rvu/team11/labdip/cam` | laptop to app | camera result per capture: Lab, ΔE2000, levelness grid (`cam_capture.py --mqtt`) |
 
-Rig commands (Serial Monitor at 115200 baud, or the app's Controls screen): `ID S001`, `CAPTURE`, `TARGET 52.3 10.1 -4.2`, `BATH 60`, `FABRIC cotton`, `DYE reactive_red`, `CONC 2.0`, `PAUSE`, `RESUME`, `CAL`. Serial only: `CAL BLACK`, `CAL WHITE`, `CAL CLEAR`. Details in [demo.md](demo.md).
+Rig commands (Serial Monitor at 115200 baud, or the app's Controls screen): `ID S001`, `CAPTURE`, `TARGET 52.3 10.1 -4.2`, `BATH 60`, `FABRIC cotton`, `DYE reactive_red`, `CONC 2.0`, `PAUSE`, `RESUME`, `CAL`, `WET 1.0` / `WET OFF` (wet swatch: adds the predicted dry colour `dry_L/a/b`, `dry_deltaE` from the on-device wet-to-dry model, only with `cal=2pt`). Serial only: `CAL BLACK`, `CAL WHITE`, `CAL CLEAR`. The app's Controls also take a hex colour code as the target. Details in [demo.md](demo.md).
 
 ## Hardware
 | Sensor | Measures | ESP32 pin |
@@ -49,7 +49,7 @@ A cardboard box, 21 × 16 × 8.5 cm. The 21 × 16 cm side is open and is placed 
 
 ### Calibration (2026-11-12)
 Both colour sensors are calibrated against plain white paper.
-- **TCS34725:** gain `TCS34725_GAIN_1X`, 154 ms integration. White paper read `R130 G82 B48` with no correction, so `CAL_R = 1.0`, `CAL_G = 1.585`, `CAL_B = 2.708` make it read neutral grey (`130 130 130`, a ≈ 0, b ≈ 0). To redo it: put the TCS box on white paper, set all three gains to 1.0, flash, read R, G and B, then set `CAL_G = R/G` and `CAL_B = R/B`.
+- **TCS34725:** gain `TCS34725_GAIN_60X` since 2026-11-29 (was `GAIN_1X`, which gave only ~30 raw counts on white paper, too few for the two-point calibration), 154 ms integration. The clear-channel gains below are ratios and stay valid at any gain. At `GAIN_1X` white paper read `R130 G82 B48` with no correction, so `CAL_R = 1.0`, `CAL_G = 1.585`, `CAL_B = 2.708` make it read neutral grey (`130 130 130`, a ≈ 0, b ≈ 0). To redo it: put the TCS box on white paper, set all three gains to 1.0, flash, read R, G and B, then set `CAL_G = R/G` and `CAL_B = R/B`.
 - **TCS34725 two-point calibration (firmware, 2026-11-29):** fixes the lightness. In the Serial Monitor, with the TCS box on matte black (black velvet or black card) send `CAL BLACK`, then on plain white paper `CAL WHITE`. Both are saved in flash and survive a reboot. From then on every reading uses the raw counts scaled between black (reflectance 0) and white (1.0), so white paper reads L ≈ 100, and the JSON carries `"cal": "2pt"` (before: `"clear"`, the clear-channel method above). `CAL` shows the stored values; `CAL CLEAR` goes back. Each `CAL` change clears the target: capture it again. A reading with a saturated channel is not published. These commands are refused over MQTT, because the broker is public. Log 2pt readings to a new CSV: never mix `clear` and `2pt` readings. Not yet checked against a spectrophotometer, and the sensor's RGB is treated as sRGB primaries (no colour matrix yet).
 - **ESP32-CAM:** white balance and exposure are locked, with `MANUAL_EXPOSURE 150`. At 300 the flash clipped the green channel on white paper. The colour cast is removed in software: take a white-paper photo (`--sample WHITE`), then measure with `--flat` pointing at that photo. Take a new white photo whenever the camera, the box or the exposure changes.
 

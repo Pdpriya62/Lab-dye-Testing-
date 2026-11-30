@@ -4,6 +4,7 @@ import com.team11.labdip.data.db.ReadingEntity
 import com.team11.labdip.data.db.csvCell
 import com.team11.labdip.data.db.toCsv
 import com.team11.labdip.data.model.Status
+import com.team11.labdip.data.model.hexToLab
 import com.team11.labdip.data.model.labToRgb
 import com.team11.labdip.data.model.rgbToLab
 import com.team11.labdip.data.model.statusFor
@@ -90,6 +91,16 @@ class SettingsValidationTest {
     @Test fun partialTargetRejected() {
         val (_, e) = AppSettings().toForm().copy(targetL = "50").validate()
         assertTrue(Field.Target in e)
+    }
+
+    @Test fun hexToLabConverts() {
+        val (l, a, b) = hexToLab("#FFFFFF")!!
+        assertEquals(100.0, l, 0.01); assertEquals(0.0, a, 0.01); assertEquals(0.0, b, 0.01)
+        assertEquals(0.0, hexToLab("000000")!!.first, 0.01)
+        assertEquals(hexToLab("#1f4e79"), hexToLab(" #1F4E79 "))
+        assertEquals(null, hexToLab("#12345"))
+        assertEquals(null, hexToLab("#GGGGGG"))
+        assertEquals(null, hexToLab("#1F4E79AA"))
     }
 
     @Test fun fullTargetAccepted() {
